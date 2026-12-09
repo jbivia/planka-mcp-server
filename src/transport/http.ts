@@ -11,8 +11,9 @@
  * methods routed at one path, which is not worth a framework dependency.
  */
 
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { isIPv6 } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -27,20 +28,14 @@ function writeJsonRpcError(res: ServerResponse, status: number, code: number, me
   res.end(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }));
 }
 
-/**
- * Constant-time bearer check.
- *
- * `timingSafeEqual` throws on length mismatch, so lengths are compared first
- * and the result is folded in rather than returned early — otherwise the
- * length of the expected token would leak through response timing.
- */
-function bearerMatches(header: string | undefined, expected: string): boolean {
+function tokenDigest(token: string): Buffer {
+  return createHash("sha256").update(token).digest();
+}
+
+function bearerMatches(header: string | undefined, expected: Buffer): boolean {
   const prefix = "Bearer ";
-  if (!header || !header.startsWith(prefix)) return false;
-  const provided = Buffer.from(header.slice(prefix.length));
-  const wanted = Buffer.from(expected);
-  if (provided.length !== wanted.length) return false;
-  return timingSafeEqual(provided, wanted);
+  if (!header?.startsWith(prefix)) return false;
+  return timingSafeEqual(tokenDigest(header.slice(prefix.length)), expected);
 }
 
 function readBody(req: IncomingMessage): Promise<unknown> {
@@ -78,13 +73,19 @@ export async function runHttp(config: PlankaConfig, buildServer: () => McpServer
 
   // Host values the DNS-rebinding check accepts: the bind address, localhost,
   // and whatever public name a reverse proxy forwards (PLANKA_HTTP_ALLOWED_HOSTS).
+  const bindHost = isIPv6(config.httpHost) ? `[${config.httpHost}]` : config.httpHost;
   const allowedHosts = [
-    config.httpHost,
-    `${config.httpHost}:${config.httpPort}`,
+    bindHost,
+    `${bindHost}:${config.httpPort}`,
     "localhost",
     `localhost:${config.httpPort}`,
     ...config.httpAllowedHosts,
   ];
+
+  const allowedOrigins = new Set(allowedHosts.flatMap((host) =>
+    ["http", "https"].map((scheme) => new URL(`${scheme}://${host}`).origin),
+  ));
+  const expectedBearer = config.httpToken ? tokenDigest(config.httpToken) : undefined;
 
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -102,7 +103,12 @@ export async function runHttp(config: PlankaConfig, buildServer: () => McpServer
   const httpServer = createServer((req, res) => {
     void (async () => {
       try {
-        const url = new URL(req.url ?? "/", `http://${req.headers.host ?? config.httpHost}`);
+        const { host, origin } = req.headers;
+        if (!host || !allowedHosts.includes(host) || (origin !== undefined && !allowedOrigins.has(origin))) {
+          writeJsonRpcError(res, 403, -32000, "Untrusted Host or Origin");
+          return;
+        }
+        const url = new URL(req.url ?? "/", `http://${host}`);
         if (url.pathname !== config.httpPath) {
           writeJsonRpcError(res, 404, -32601, `No MCP endpoint at ${url.pathname}`);
           return;
@@ -111,7 +117,7 @@ export async function runHttp(config: PlankaConfig, buildServer: () => McpServer
         // Defence in depth: the reverse proxy is expected to authenticate, but
         // if the port is ever reachable directly this is the only thing between
         // the internet and a Planka token.
-        if (config.httpToken && !bearerMatches(req.headers.authorization, config.httpToken)) {
+        if (expectedBearer && !bearerMatches(req.headers.authorization, expectedBearer)) {
           res.writeHead(401, {
             "Content-Type": "application/json",
             "WWW-Authenticate": 'Bearer realm="planka-mcp-server"',
@@ -142,8 +148,6 @@ export async function runHttp(config: PlankaConfig, buildServer: () => McpServer
               sessions.delete(id);
               lastSeen.delete(id);
             },
-            // Refuse requests whose Host or Origin was not configured, so a
-            // browser page cannot reach a server bound to localhost.
             enableDnsRebindingProtection: true,
             allowedHosts,
           });

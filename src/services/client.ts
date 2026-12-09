@@ -179,6 +179,7 @@ async function performRequest(path: string, options: RequestOptions): Promise<Re
         method,
         headers,
         body: payload,
+        redirect: "error",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {

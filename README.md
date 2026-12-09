@@ -158,13 +158,13 @@ passer son identifiant Planka.
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `PLANKA_BASE_URL` | — (requis) | Adresse de l'instance ; le `/api` final est facultatif |
+| `PLANKA_BASE_URL` | — (requis) | Adresse HTTP(S) finale de l'instance, sans redirection ; le `/api` final est facultatif |
 | `PLANKA_TOKEN` | — | Clé d'API Planka (ou JWT) |
 | `PLANKA_EMAIL`, `PLANKA_PASSWORD` | — | À la place de la clé : identifiants échangés contre un jeton, renouvelé automatiquement. Incompatible avec la double authentification |
 | `PLANKA_CACHE_TTL_MS` | `60000` | Durée du cache de structure des tableaux |
 | `PLANKA_TRANSPORT` | `stdio` | `http` pour un connecteur distant |
 | `PLANKA_HTTP_HOST`, `PLANKA_HTTP_PORT`, `PLANKA_HTTP_PATH` | `127.0.0.1`, `3000`, `/mcp` | Adresse, port et chemin d'écoute HTTP |
-| `PLANKA_HTTP_TOKEN` | — | Jeton bearer exigé des clients HTTP (recommandé) |
+| `PLANKA_HTTP_TOKEN` | — | Jeton bearer exigé des clients HTTP. Obligatoire pour écouter hors de l’interface de bouclage. |
 | `PLANKA_HTTP_ALLOWED_HOSTS` | — | Noms publics acceptés dans l'en-tête `Host`, séparés par des virgules |
 
 Il faut soit `PLANKA_TOKEN`, soit le couple email + mot de passe. Aucun secret n'est

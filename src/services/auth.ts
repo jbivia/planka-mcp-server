@@ -47,6 +47,7 @@ async function exchangeCredentials(): Promise<string> {
         emailOrUsername: config.email,
         password: config.password,
       }),
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
