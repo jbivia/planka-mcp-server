@@ -1,26 +1,7 @@
 /**
- * In-memory structure cache.
- *
- * Planka spreads a board across a dozen `included` arrays but hands the whole
- * thing over in a single `GET /boards/{id}`. Caching that response is what lets
- * every tool take names instead of ids: resolving "move Fix login to En cours"
- * costs one board read (usually zero, from cache) plus one PATCH, where the raw
- * API would need a project list, a board read and a list lookup first.
- *
- * That read is also the heaviest request this server makes: it carries every
- * card of the board with its full description, so a board used to write a book
- * weighs as much as the book. Hence two rules.
- *
- *   - A card write never re-reads the board. Planka answers every card write
- *     with the stored card, and `storeCard` / `forgetCard` fold that answer into
- *     the cached response. Writes to anything else (labels, members, tasks,
- *     comments) drop the board instead, and the next call that needs it pays
- *     for one read.
- *   - Concurrent reads of the same board share one request, so a scan of
- *     several boards never fetches one of them twice.
- *
- * The TTL is short, so a stale snapshot can only ever be as old as another
- * client's concurrent edit.
+ * Cache each board with its raw Planka response. Card writes update that
+ * response locally. Other mutations invalidate the snapshot for the next read.
+ * Concurrent reads of the same board share an upstream request.
  */
 
 import { loadConfig } from "../config.js";

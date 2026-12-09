@@ -52,12 +52,12 @@ export function projectProjects(
   items: readonly PlankaProject[],
   included: PlankaIncluded | undefined,
 ): ProjectSummary[] {
-  const boards = included?.boards ?? [];
+  const boardsByProject = Map.groupBy(included?.boards ?? [], (board) => board.projectId);
   return items.map((project) => ({
     id: project.id,
     name: project.name,
     ...(project.description ? { description: project.description } : {}),
-    boards: sortByPosition(boards.filter((board) => board.projectId === project.id)).map((board) => ({
+    boards: sortByPosition(boardsByProject.get(project.id) ?? []).map((board) => ({
       id: board.id,
       name: board.name,
       ...(board.position !== undefined && board.position !== null
@@ -82,10 +82,7 @@ export function projectBoard(board: PlankaBoard, included: PlankaIncluded | unde
   const users = byId(included?.users);
   const labels = byId(included?.labels);
 
-  // Planka already omits archived and trashed cards from this response
-  // (verified against 2.2.1), so this filter is belt-and-braces — but it costs
-  // one map lookup and it pins the behaviour if a future version starts
-  // including them.
+  // Archive and trash lists are excluded from board searches.
   const listById = byId(rawLists);
   const visibleCards = rawCards.filter((card) => {
     const type = listById.get(card.listId)?.type;
@@ -227,10 +224,10 @@ export function projectCardSummary(card: PlankaCard, context: CardContext): Card
  */
 export function projectTasks(included: PlankaIncluded | undefined): TaskSummary[] {
   const taskLists = sortByPosition(included?.taskLists ?? []);
-  const tasks = sortByPosition(included?.tasks ?? []);
+  const tasksByList = Map.groupBy(included?.tasks ?? [], (task) => task.taskListId);
   const result: TaskSummary[] = [];
   for (const taskList of taskLists) {
-    for (const task of tasks.filter((candidate) => candidate.taskListId === taskList.id)) {
+    for (const task of sortByPosition(tasksByList.get(taskList.id) ?? [])) {
       result.push({
         id: task.id,
         name: task.name?.trim() || (task.linkedCardId ? `(linked card ${task.linkedCardId})` : "(unnamed)"),

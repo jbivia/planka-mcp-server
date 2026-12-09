@@ -86,12 +86,3 @@ export const positionField = z
 export const dueDateField = z
   .string()
   .describe("Due date in ISO 8601 UTC. Example: \"2026-01-31T17:00:00.000Z\".");
-
-/** Shared output shape for the paginated listings. */
-export const paginationOutputShape = {
-  total: z.number(),
-  count: z.number(),
-  offset: z.number(),
-  has_more: z.boolean(),
-  next_offset: z.number().optional(),
-};
