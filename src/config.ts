@@ -122,10 +122,14 @@ export function loadConfig(): PlankaConfig {
   const httpToken = readEnv(ENV_HTTP_TOKEN);
 
   const httpHost = readEnv(ENV_HTTP_HOST) ?? DEFAULT_HTTP_HOST;
+  const httpAllowedHosts = (readEnv(ENV_HTTP_ALLOWED_HOSTS) ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter((host) => host !== "");
   const localBind = httpHost === "localhost" || httpHost === "::1" ||
     (isIPv4(httpHost) && httpHost.startsWith("127."));
-  if (rawTransport === "http" && !localBind && !httpToken) {
-    throw new PlankaError(`${ENV_HTTP_TOKEN} is required when listening outside loopback.`);
+  if (rawTransport === "http" && !httpToken && (!localBind || httpAllowedHosts.length > 0)) {
+    throw new PlankaError(`${ENV_HTTP_TOKEN} is required when listening outside loopback or accepting extra hosts.`);
   }
 
   cachedConfig = {
@@ -140,10 +144,7 @@ export function loadConfig(): PlankaConfig {
     httpPort: readPositiveInt(ENV_HTTP_PORT, DEFAULT_HTTP_PORT, 65_535),
     httpPath: httpPath.startsWith("/") ? httpPath : `/${httpPath}`,
     ...(httpToken ? { httpToken } : {}),
-    httpAllowedHosts: (readEnv(ENV_HTTP_ALLOWED_HOSTS) ?? "")
-      .split(",")
-      .map((host) => host.trim())
-      .filter((host) => host !== ""),
+    httpAllowedHosts,
   };
   return cachedConfig;
 }

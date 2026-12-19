@@ -50,9 +50,9 @@ async function exchangeCredentials(): Promise<string> {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch (error) {
+  } catch {
     throw new PlankaError(
-      `Could not reach Planka to sign in: ${error instanceof Error ? error.message : String(error)}`,
+      "Could not reach Planka to sign in. Use the final URL without redirects.",
       undefined,
       `Check PLANKA_BASE_URL (${config.apiUrl}) and that the instance is reachable.`,
     );
