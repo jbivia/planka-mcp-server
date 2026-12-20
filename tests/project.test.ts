@@ -81,6 +81,24 @@ describe("projectTasks", () => {
     assert.equal(tasks[0]?.isCompleted, true);
   });
 
+  it("sorts within each list, ignores orphans and preserves the source order", () => {
+    const tasks = [
+      { id: "x", name: "Detached", taskListId: "gone", position: 0 },
+      { id: "a", name: "Last", taskListId: "later", position: 1 },
+      { id: "c", name: "Second", taskListId: "first", position: 5 },
+      { id: "b", name: "First", taskListId: "first", position: 5 },
+    ];
+    const result = projectTasks({
+      taskLists: [
+        { id: "later", cardId: "c", name: "Later", position: 2 },
+        { id: "first", cardId: "c", name: "First", position: 1 },
+      ],
+      tasks,
+    });
+    assert.deepEqual(result.map((task) => task.id), ["b", "c", "a"]);
+    assert.deepEqual(tasks.map((task) => task.id), ["x", "a", "c", "b"]);
+  });
+
   it("labels a task that is a link to another card rather than free text", () => {
     const tasks = projectTasks({
       taskLists: [{ id: "tl", cardId: "c", name: "Tasks", position: 1 }],
