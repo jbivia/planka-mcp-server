@@ -6,6 +6,7 @@
  * that an MCP client reports as "server exited".
  */
 
+import { isIPv4 } from "node:net";
 import {
   DEFAULT_CACHE_TTL_MS,
   DEFAULT_HTTP_HOST,
@@ -94,18 +95,19 @@ export function loadConfig(): PlankaConfig {
     );
   }
 
-  const withoutTrailingSlash = rawUrl.replace(/\/+$/, "");
-  const webUrl = withoutTrailingSlash.replace(/\/api$/, "");
-  const apiUrl = `${webUrl}/api`;
-  try {
-    void new URL(apiUrl);
-  } catch {
+  const url = URL.parse(rawUrl);
+  if (
+    !url || !["https:", "http:"].includes(url.protocol) ||
+    url.username || url.password || /[?#]/.test(url.href)
+  ) {
     throw new PlankaError(
-      `${ENV_BASE_URL} is not a valid URL: "${rawUrl}".`,
+      `${ENV_BASE_URL} must be an HTTP(S) URL without credentials, a query or a fragment.`,
       undefined,
-      `Use a full origin such as https://planka.example.com.`,
+      "Use the final instance URL, for example https://planka.example.com.",
     );
   }
+  const webUrl = url.href.replace(/\/+$/, "").replace(/\/api$/, "");
+  const apiUrl = `${webUrl}/api`;
 
   const rawTransport = readEnv(ENV_TRANSPORT)?.toLowerCase() ?? "stdio";
   if (rawTransport !== "stdio" && rawTransport !== "http") {
@@ -119,6 +121,17 @@ export function loadConfig(): PlankaConfig {
   const httpPath = readEnv(ENV_HTTP_PATH) ?? DEFAULT_HTTP_PATH;
   const httpToken = readEnv(ENV_HTTP_TOKEN);
 
+  const httpHost = readEnv(ENV_HTTP_HOST) ?? DEFAULT_HTTP_HOST;
+  const httpAllowedHosts = (readEnv(ENV_HTTP_ALLOWED_HOSTS) ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter((host) => host !== "");
+  const localBind = httpHost === "localhost" || httpHost === "::1" ||
+    (isIPv4(httpHost) && httpHost.startsWith("127."));
+  if (rawTransport === "http" && !httpToken && (!localBind || httpAllowedHosts.length > 0)) {
+    throw new PlankaError(`${ENV_HTTP_TOKEN} is required when listening outside loopback or accepting extra hosts.`);
+  }
+
   cachedConfig = {
     apiUrl,
     webUrl,
@@ -127,14 +140,11 @@ export function loadConfig(): PlankaConfig {
     ...(password ? { password } : {}),
     cacheTtlMs: readPositiveInt(ENV_CACHE_TTL, DEFAULT_CACHE_TTL_MS),
     transport: rawTransport,
-    httpHost: readEnv(ENV_HTTP_HOST) ?? DEFAULT_HTTP_HOST,
+    httpHost,
     httpPort: readPositiveInt(ENV_HTTP_PORT, DEFAULT_HTTP_PORT, 65_535),
     httpPath: httpPath.startsWith("/") ? httpPath : `/${httpPath}`,
     ...(httpToken ? { httpToken } : {}),
-    httpAllowedHosts: (readEnv(ENV_HTTP_ALLOWED_HOSTS) ?? "")
-      .split(",")
-      .map((host) => host.trim())
-      .filter((host) => host !== ""),
+    httpAllowedHosts,
   };
   return cachedConfig;
 }

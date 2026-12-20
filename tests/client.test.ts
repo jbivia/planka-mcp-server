@@ -21,6 +21,7 @@ interface Call {
   method: string;
   headers: Record<string, string>;
   body: unknown;
+  redirect?: RequestRedirect;
 }
 
 let calls: Call[] = [];
@@ -33,6 +34,7 @@ function stubFetch(responses: { status: number; body?: unknown }[]): void {
     index += 1;
     calls.push({
       url: String(input),
+      redirect: init.redirect,
       method: init.method ?? "GET",
       headers: (init.headers ?? {}) as Record<string, string>,
       body: init.body ? JSON.parse(String(init.body)) : undefined,
@@ -77,6 +79,29 @@ describe("config", () => {
     assert.equal(loadConfig().apiUrl, "https://planka.example.com/api");
     setEnv({ PLANKA_BASE_URL: "https://planka.example.com/api/" });
     assert.equal(loadConfig().apiUrl, "https://planka.example.com/api");
+  });
+
+  it("rejects embedded credentials without printing them", () => {
+    setEnv({ PLANKA_BASE_URL: "https://user:test-secret@planka.example.com" });
+    assert.throws(() => loadConfig(), (error) =>
+      error instanceof PlankaError && !error.message.includes("test-secret"));
+  });
+
+  it("requires a bearer token for a non-loopback HTTP listener", () => {
+    setEnv({ PLANKA_TRANSPORT: "http", PLANKA_HTTP_HOST: "0.0.0.0", PLANKA_HTTP_TOKEN: undefined });
+    assert.throws(() => loadConfig(), /PLANKA_HTTP_TOKEN is required/);
+    setEnv({ PLANKA_HTTP_TOKEN: "test-bearer" });
+    assert.equal(loadConfig().httpHost, "0.0.0.0");
+  });
+
+  it("requires a bearer token when a proxy hostname is accepted on loopback", () => {
+    setEnv({
+      PLANKA_TRANSPORT: "http", PLANKA_HTTP_HOST: "127.0.0.1",
+      PLANKA_HTTP_TOKEN: undefined, PLANKA_HTTP_ALLOWED_HOSTS: "mcp.example.test",
+    });
+    assert.throws(() => loadConfig(), /PLANKA_HTTP_TOKEN is required/);
+    setEnv({ PLANKA_HTTP_ALLOWED_HOSTS: " , " });
+    assert.equal(loadConfig().httpHost, "127.0.0.1");
   });
 
   it("reads extra HTTP hosts as a comma-separated list", () => {
@@ -130,6 +155,7 @@ describe("authentication headers", () => {
       emailOrUsername: "jane@example.com",
       password: "secret",
     });
+    assert.ok(calls.every((call) => call.redirect === "error"));
     // Three calls, not four: the second request reuses the cached token.
     assert.equal(calls.length, 3);
     assert.equal(calls[2]?.headers["Authorization"], "Bearer aaa.bbb.ccc");
@@ -197,6 +223,15 @@ describe("error mapping", () => {
     const error = await apiRequest("/projects").catch((thrown: unknown) => thrown);
     assert.ok(error instanceof PlankaError);
     assert.match(formatError(error), /PLANKA_BASE_URL may point at something other than a Planka API/);
+  });
+
+  it("does not relay low-level network diagnostics with secrets", async () => {
+    mock.method(globalThis, "fetch", async () => { throw new Error("never-log-this"); });
+    const check = (error: unknown) =>
+      error instanceof PlankaError && !formatError(error).includes("never-log-this");
+    await assert.rejects(apiRequest("/projects"), check);
+    setEnv({ PLANKA_TOKEN: undefined, PLANKA_EMAIL: "jane@example.com", PLANKA_PASSWORD: "test" });
+    await assert.rejects(apiRequest("/projects"), check);
   });
 
   it("names the host when DNS fails", async () => {

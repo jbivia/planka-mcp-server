@@ -83,7 +83,7 @@ function translateNetworkError(error: unknown, url: URL): PlankaError {
     );
   }
   return new PlankaError(
-    `Request to ${url.pathname} failed: ${error instanceof Error ? error.message : String(error)}`,
+    `Request to ${url.pathname} failed. Check PLANKA_BASE_URL and use the final URL without redirects.`,
   );
 }
 
@@ -179,6 +179,7 @@ async function performRequest(path: string, options: RequestOptions): Promise<Re
         method,
         headers,
         body: payload,
+        redirect: "error",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
