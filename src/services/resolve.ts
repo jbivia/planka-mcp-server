@@ -57,10 +57,8 @@ function matchByName<T extends Named>(candidates: readonly T[], reference: strin
 
   for (const pass of passes) {
     const hits = candidates.filter(pass);
-    if (hits.length === 1) return hits;
-    // Several hits on an exact-name pass is a real ambiguity in the board, and
-    // a looser pass can only make it worse — stop and report these.
-    if (hits.length > 1) return hits;
+    // A looser match cannot resolve an ambiguity from a stricter pass.
+    if (hits.length > 0) return hits;
   }
   return [];
 }
@@ -141,8 +139,7 @@ export async function resolveBoard(
   reference: string,
   projectReference?: string,
 ): Promise<BoardRef & { projectName: string }> {
-  const projects = await getProjects();
-  const scoped = projectReference ? [await resolveProject(projectReference)] : projects;
+  const scoped = projectReference ? [await resolveProject(projectReference)] : await getProjects();
 
   const candidates = scoped.flatMap((project) =>
     project.boards.map((board) => ({ ...board, projectName: project.name })),
@@ -185,15 +182,6 @@ export async function resolveOnBoard<T>(
     const fresh = await getBoardSnapshot(boardId, true);
     return { value: resolve(fresh), snapshot: fresh };
   }
-}
-
-/** Resolve a board reference all the way to its loaded snapshot. */
-export async function resolveBoardSnapshot(
-  reference: string,
-  projectReference?: string,
-): Promise<BoardSnapshot> {
-  const board = await resolveBoard(reference, projectReference);
-  return getBoardSnapshot(board.id);
 }
 
 /**
@@ -240,15 +228,24 @@ export function resolveLabel(snapshot: BoardSnapshot, reference: string): LabelS
  * on the board route, so it cannot be relied on here.)
  */
 export function resolveMember(snapshot: BoardSnapshot, reference: string): MemberSummary {
-  const trimmed = reference.trim().toLowerCase();
+  const id = reference.trim();
+  const byId = snapshot.members.find((member) => member.id === id);
+  if (byId) return byId;
 
-  const direct = snapshot.members.find(
-    (member) =>
-      member.id === reference.trim() ||
-      member.name.trim().toLowerCase() === trimmed ||
-      member.username?.trim().toLowerCase() === trimmed,
+  const needle = id.toLowerCase();
+  const exact = snapshot.members.filter(
+    (member) => member.name.trim().toLowerCase() === needle ||
+      member.username?.trim().toLowerCase() === needle,
   );
-  if (direct) return direct;
+  if (exact.length === 1) return exact[0]!;
+  if (exact.length > 1) {
+    throw new PlankaError(
+      `Member "${id}" is ambiguous on board "${snapshot.name}": ` +
+        quoteList(exact.map((member) => `${member.name} (id ${member.id})`)) + ".",
+      undefined,
+      "Use the member id from planka_describe_board.",
+    );
+  }
 
   return resolveNamed(
     snapshot.members,

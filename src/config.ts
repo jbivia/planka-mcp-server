@@ -1,10 +1,4 @@
-/**
- * Environment reading and validation.
- *
- * Validation is lazy and cached: a missing variable must surface as a readable
- * message on the first tool call (or on `--check`), not as a module-load crash
- * that an MCP client reports as "server exited".
- */
+/** Read the environment at startup and cache the validated configuration. */
 
 import { isIPv4 } from "node:net";
 import {

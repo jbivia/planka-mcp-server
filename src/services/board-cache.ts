@@ -1,26 +1,7 @@
 /**
- * In-memory structure cache.
- *
- * Planka spreads a board across a dozen `included` arrays but hands the whole
- * thing over in a single `GET /boards/{id}`. Caching that response is what lets
- * every tool take names instead of ids: resolving "move Fix login to En cours"
- * costs one board read (usually zero, from cache) plus one PATCH, where the raw
- * API would need a project list, a board read and a list lookup first.
- *
- * That read is also the heaviest request this server makes: it carries every
- * card of the board with its full description, so a board used to write a book
- * weighs as much as the book. Hence two rules.
- *
- *   - A card write never re-reads the board. Planka answers every card write
- *     with the stored card, and `storeCard` / `forgetCard` fold that answer into
- *     the cached response. Writes to anything else (labels, members, tasks,
- *     comments) drop the board instead, and the next call that needs it pays
- *     for one read.
- *   - Concurrent reads of the same board share one request, so a scan of
- *     several boards never fetches one of them twice.
- *
- * The TTL is short, so a stale snapshot can only ever be as old as another
- * client's concurrent edit.
+ * Cache each board with its raw Planka response. Card writes update that
+ * response locally. Other mutations invalidate the snapshot for the next read.
+ * Concurrent reads of the same board share an upstream request.
  */
 
 import { loadConfig } from "../config.js";
@@ -57,23 +38,6 @@ const boardCache = new Map<string, BoardEntry>();
 const pendingBoards = new Map<string, Promise<BoardSnapshot>>();
 
 /**
- * Bumped by every write to a board. A read that started before a write may
- * answer with the board as it was before it, so it is only cached if no write
- * happened while it was in flight.
- */
-const boardVersions = new Map<string, number>();
-
-function boardVersion(boardId: string): number {
-  return boardVersions.get(boardId) ?? 0;
-}
-
-function bumpBoardVersion(boardId: string): void {
-  boardVersions.set(boardId, boardVersion(boardId) + 1);
-  // A read already in flight may predate the write; later callers must not join it.
-  pendingBoards.delete(boardId);
-}
-
-/**
  * The clock the cache dates its entries with: monotonic, and finer than a
  * millisecond, so "read before this call" and "read during it" never tie.
  */
@@ -85,29 +49,25 @@ function isFresh(fetchedAt: number): boolean {
   return cacheClock() - fetchedAt < loadConfig().cacheTtlMs;
 }
 
-/** Same guard as `boardVersions`, for the project listing. */
-let projectsVersion = 0;
-
 /** Every project the token can see, each with its boards. */
 export async function getProjects(force = false): Promise<ProjectSummary[]> {
   if (!force && projectCache && isFresh(projectCache.fetchedAt)) return projectCache.projects;
   if (!force && pendingProjects) return pendingProjects;
 
-  const version = projectsVersion;
-  const request: Promise<ProjectSummary[]> = (async () => {
-    const response = await apiRequest<ItemsResponse<PlankaProject>>("/projects");
-    const projects = projectProjects(response.items ?? [], response.included);
-    if (projectsVersion === version) projectCache = { projects, fetchedAt: cacheClock() };
-    return projects;
-  })().finally(() => {
-    if (pendingProjects === request) pendingProjects = undefined;
-  });
+  const request: Promise<ProjectSummary[]> = apiRequest<ItemsResponse<PlankaProject>>("/projects")
+    .then((response) => {
+      const projects = projectProjects(response.items ?? [], response.included);
+      if (pendingProjects === request) projectCache = { projects, fetchedAt: cacheClock() };
+      return projects;
+    })
+    .finally(() => {
+      if (pendingProjects === request) pendingProjects = undefined;
+    });
   pendingProjects = request;
   return request;
 }
 
-async function fetchBoard(boardId: string): Promise<BoardSnapshot> {
-  const version = boardVersion(boardId);
+async function fetchBoard(boardId: string): Promise<BoardEntry> {
   const response = await apiRequest<ItemResponse<PlankaBoard, PlankaIncluded>>(`/boards/${boardId}`);
   if (!response.item) {
     throw new PlankaError(
@@ -117,11 +77,7 @@ async function fetchBoard(boardId: string): Promise<BoardSnapshot> {
     );
   }
   const included = response.included ?? {};
-  const snapshot = projectBoard(response.item, included);
-  if (boardVersion(boardId) === version) {
-    boardCache.set(boardId, { board: response.item, included, snapshot });
-  }
-  return snapshot;
+  return { board: response.item, included, snapshot: projectBoard(response.item, included) };
 }
 
 /** One board, fully denormalized. */
@@ -132,9 +88,16 @@ export async function getBoardSnapshot(boardId: string, force = false): Promise<
   const pending = pendingBoards.get(boardId);
   if (!force && pending) return pending;
 
-  const request = fetchBoard(boardId).finally(() => {
-    if (pendingBoards.get(boardId) === request) pendingBoards.delete(boardId);
-  });
+  // A refresh replaces the pending request. A write drops it. In either
+  // case the previous response may still reach its caller, never the cache.
+  const request: Promise<BoardSnapshot> = fetchBoard(boardId)
+    .then((entry) => {
+      if (pendingBoards.get(boardId) === request) boardCache.set(boardId, entry);
+      return entry.snapshot;
+    })
+    .finally(() => {
+      if (pendingBoards.get(boardId) === request) pendingBoards.delete(boardId);
+    });
   pendingBoards.set(boardId, request);
   return request;
 }
@@ -180,7 +143,7 @@ function rewriteCards(
   boardId: string,
   update: (cards: readonly PlankaCard[]) => PlankaCard[],
 ): BoardSnapshot | undefined {
-  bumpBoardVersion(boardId);
+  pendingBoards.delete(boardId);
   const entry = boardCache.get(boardId);
   if (!entry) return undefined;
 
@@ -211,13 +174,12 @@ export function forgetCard(boardId: string, cardId: string): void {
  * accurate picture of the board and throwing it away would just cost a refetch.
  */
 export function invalidateBoard(boardId: string): void {
-  bumpBoardVersion(boardId);
+  pendingBoards.delete(boardId);
   boardCache.delete(boardId);
 }
 
 /** Drop the project/board listing, after something structural changed. */
 export function invalidateProjects(): void {
-  projectsVersion += 1;
   projectCache = undefined;
   pendingProjects = undefined;
 }
@@ -226,8 +188,6 @@ export function invalidateProjects(): void {
 export function resetCacheForTesting(): void {
   projectCache = undefined;
   pendingProjects = undefined;
-  projectsVersion = 0;
   boardCache.clear();
   pendingBoards.clear();
-  boardVersions.clear();
 }

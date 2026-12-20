@@ -14,6 +14,8 @@ import { resetAuthForTesting } from "../src/services/auth.js";
 import {
   getBoardSnapshot,
   getBoardSnapshots,
+  getProjects,
+  invalidateProjects,
   invalidateBoard,
   resetCacheForTesting,
   storeCard,
@@ -84,6 +86,53 @@ describe("board cache", () => {
     assert.ok(card);
     assert.equal(storeCard(BOARD_ID, card)?.fetchedAt, before.fetchedAt);
   });
+
+  it("does not let a late response replace a newer board refresh", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let reads = 0;
+    mock.method(globalThis, "fetch", async () => {
+      const order = ++reads;
+      if (order === 1) {
+        started.resolve();
+        await release.promise;
+      }
+      return Response.json({ item: { ...boardResponse.item, name: "Board " + order } });
+    });
+    const first = getBoardSnapshot(BOARD_ID);
+    await started.promise;
+    const second = await getBoardSnapshot(BOARD_ID, true);
+    release.resolve();
+    assert.equal((await first).name, "Board 1");
+    assert.equal(second.name, "Board 2");
+    assert.equal(await getBoardSnapshot(BOARD_ID), second);
+    assert.equal(reads, 2);
+  });
+
+  for (const invalidate of [false, true]) {
+    it(`ignores a stale project listing after ${invalidate ? "invalidation" : "a forced refresh"}`, async () => {
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let reads = 0;
+      mock.method(globalThis, "fetch", async () => {
+        const order = ++reads;
+        if (order === 1) {
+          started.resolve();
+          await release.promise;
+        }
+        return Response.json({ items: [{ id: "p1", name: "Project " + order }] });
+      });
+      const first = getProjects();
+      await started.promise;
+      if (invalidate) invalidateProjects();
+      const second = await getProjects(!invalidate);
+      release.resolve();
+      assert.equal((await first)[0]?.name, "Project 1");
+      assert.equal(second[0]?.name, "Project 2");
+      assert.equal(await getProjects(), second);
+      assert.equal(reads, 2);
+    });
+  }
 
   it("does not cache a read that was in flight when a write landed", async () => {
     await getBoardSnapshot(BOARD_ID);

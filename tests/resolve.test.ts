@@ -165,6 +165,24 @@ describe("resolveMember", () => {
     assert.equal(resolveMember(snapshot, "user-john").name, "John Roe");
   });
 
+  it("refuses duplicate display names and lists the ids", () => {
+    const board = { ...snapshot, members: [
+      { id: "1", name: "Jane Doe", username: "jane" },
+      { id: "2", name: "JANE DOE", username: "jdoe" },
+    ] };
+    assertErrorContains(() => resolveMember(board, " Jane Doe "), "ambiguous", "id 1", "id 2");
+    assert.equal(resolveMember(board, "jdoe").id, "2");
+  });
+
+  it("prioritises an id and rejects a name shared with another member's username", () => {
+    const board = { ...snapshot, members: [
+      { id: "1", name: "2", username: "lee" },
+      { id: "2", name: "Lee", username: "other" },
+    ] };
+    assert.equal(resolveMember(board, "2").name, "Lee");
+    assertErrorContains(() => resolveMember(board, "lee"), "ambiguous");
+  });
+
   it("names the board's members when the person is not one", () => {
     assertErrorContains(
       () => resolveMember(snapshot, "Somebody Else"),

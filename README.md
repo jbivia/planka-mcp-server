@@ -22,7 +22,7 @@ n'est affichée qu'une fois. Le compte doit être **éditeur** des tableaux à m
 ```bash
 git clone https://github.com/jbivia/planka-mcp-server.git
 cd planka-mcp-server
-npm install && npm run build
+npm ci --ignore-scripts && npm run build
 ```
 
 **3. Vérifier** — copier `.env.example` en `.env`, renseigner `PLANKA_BASE_URL` et
@@ -94,6 +94,11 @@ essaie l'égalité exacte, puis le préfixe, puis la sous-chaîne. Préciser `bo
 `project` si deux projets ont un tableau du même nom) évite toute ambiguïté ; sans
 tableau, une carte doit être désignée par son titre exact ou son identifiant.
 
+Pour assigner une carte, le serveur vérifie d’abord l’identifiant du membre,
+puis son nom affiché et son nom d’utilisateur. Si deux comptes correspondent,
+l’erreur donne leurs identifiants. Utilise celui du compte voulu, que tu peux
+aussi retrouver avec `planka_describe_board`.
+
 **Placer une carte.** On donne une intention, le serveur calcule la position Planka :
 
 ```jsonc
@@ -117,7 +122,9 @@ chapitre, une spécification). Pour ne pas renvoyer tout le texte à chaque modi
 Chaque `find` doit apparaître une seule fois, sinon rien n'est modifié. À la lecture,
 `planka_get_card` découpe une longue description en pages : la réponse indique le
 `description_offset` à passer pour lire la suite. Pour un travail d'écriture à un seul
-rédacteur, `PLANKA_CACHE_TTL_MS=600000` évite de relire le tableau entre deux appels.
+rédacteur, `PLANKA_CACHE_TTL_MS=600000` permet de réutiliser un tableau pendant
+dix minutes. Si plusieurs personnes modifient le même tableau, conserve plutôt
+les 60 secondes par défaut pour voir plus vite les changements externes.
 
 **Créer un tableau utilisable d'un coup.** Un tableau créé par l'API n'a ni colonne ni
 label (contrairement à l'interface Planka) :
@@ -215,6 +222,9 @@ npm run dev     # rechargement à chaud
 npm test        # tests hors réseau (fetch simulé)
 npm run build
 ```
+
+Les tests simulent les réponses de Planka. Tu peux vérifier le cache et les
+cas d’homonymie sans configurer de clé ni joindre une instance.
 
 Le code est dans `src/` : `tools/` pour les outils, `services/` pour le client HTTP, le
 cache des tableaux, la résolution des noms et le calcul des positions. Le comportement de
